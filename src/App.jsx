@@ -31,7 +31,12 @@ import "./index.css";
 /* ---------- Small helper components ---------- */
 
 function Spinner({ size = 20, dark = false }) {
-  return <span className={`spinner ${dark ? "dark" : ""}`} style={{ width: size, height: size }} />;
+  return (
+    <span
+      className={`spinner ${dark ? "dark" : ""}`}
+      style={{ width: size, height: size }}
+    />
+  );
 }
 
 function formatDate(iso) {
@@ -63,8 +68,31 @@ export default function App() {
 
   const fileInputRef = useRef(null);
 
+  // Camera capture state & refs
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const [isCameraOn, setIsCameraOn] = useState(false);
+
   useEffect(() => {
     loadReceipts();
+    // cleanup camera on unmount
+    return () => {
+      try {
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((t) => {
+            try {
+              t.stop();
+            } catch (e) {
+              /* ignore */
+            }
+          });
+          streamRef.current = null;
+        }
+      } catch (e) {
+        // ignore cleanup errors
+      }
+    };
   }, []);
 
   async function loadReceipts() {
@@ -90,6 +118,90 @@ export default function App() {
       };
       reader.readAsDataURL(file);
     });
+  }
+
+  // Camera helpers: start/stop preview and capture frame
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("Camera not supported in this browser");
+      return;
+    }
+    try {
+      setStatus("Starting camera...");
+      const constraints = {
+        video: { facingMode: "environment" },
+        audio: false,
+      };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        try {
+          await videoRef.current.play();
+        } catch (e) {
+          // play() may be blocked until user gesture; still set state
+        }
+      }
+      setIsCameraOn(true);
+      setStatus("");
+    } catch (err) {
+      console.error("startCamera error", err);
+      setStatus("Unable to access camera");
+    }
+  }
+
+  function stopCamera() {
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch (e) {
+            /* ignore */
+          }
+        });
+        streamRef.current = null;
+      }
+      if (videoRef.current) {
+        try {
+          videoRef.current.pause();
+        } catch (e) {}
+        try {
+          videoRef.current.srcObject = null;
+        } catch (e) {}
+      }
+    } catch (e) {
+      // ignore
+    }
+    setIsCameraOn(false);
+    setStatus("");
+  }
+
+  function captureFromCamera() {
+    if (!videoRef.current) {
+      setStatus("No camera available");
+      return;
+    }
+    const video = videoRef.current;
+    // create or reuse canvas to capture current frame
+    let canvas = canvasRef.current;
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvasRef.current = canvas;
+    }
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext("2d");
+    // draw current frame
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/png");
+    setImageDataUrl(dataUrl);
+    setOcrText("");
+    setMerchant("");
+    setTotal("");
+    setStatus("Captured photo from camera");
+    // Optionally stop camera after capture:
+    stopCamera();
   }
 
   // Handle selecting an image file (upload)
@@ -129,7 +241,10 @@ export default function App() {
       const worker = Tesseract.createWorker({
         logger: (m) => {
           // m: { status, progress, jobId }
-          if (m.status === "recognizing text" && typeof m.progress === "number") {
+          if (
+            m.status === "recognizing text" &&
+            typeof m.progress === "number"
+          ) {
             setOcrProgress(m.progress);
             setStatus(`Recognizing text — ${Math.round(m.progress * 100)}%`);
           } else if (m.status) {
@@ -169,7 +284,10 @@ export default function App() {
   // Heuristic to guess merchant name: take the first non-empty line of OCR text that looks like words
   function guessMerchantFromText(text) {
     if (!text) return null;
-    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
     if (!lines.length) return null;
     // The first line is often the merchant name if it contains letters and is short
     for (const line of lines.slice(0, 5)) {
@@ -191,7 +309,9 @@ export default function App() {
     }
     setStatus("Saving...");
     try {
-      const parsedTotal = parseFloat(String(total || "").replace(/[^0-9.-]+/g, ""));
+      const parsedTotal = parseFloat(
+        String(total || "").replace(/[^0-9.-]+/g, "")
+      );
       const totalNum = Number.isFinite(parsedTotal) ? parsedTotal : null;
 
       const id = await addReceipt({
@@ -222,7 +342,8 @@ export default function App() {
     try {
       await deleteReceipt(id);
       setStatus("Deleted");
-      if (selectedReceipt && selectedReceipt.id === id) setSelectedReceipt(null);
+      if (selectedReceipt && selectedReceipt.id === id)
+        setSelectedReceipt(null);
       await loadReceipts();
     } catch (err) {
       console.error("Delete failed", err);
@@ -256,7 +377,9 @@ export default function App() {
       <header className="app-header">
         <div>
           <h1 className="app-title">Spent</h1>
-          <div className="app-sub small">Scan receipts with OCR — local-first (IndexedDB)</div>
+          <div className="app-sub small">
+            Scan receipts with OCR — local-first (IndexedDB)
+          </div>
         </div>
 
         <div className="controls">
@@ -270,6 +393,20 @@ export default function App() {
               aria-label="Upload receipt image"
             />
           </label>
+
+          <button
+            className={`btn ${isCameraOn ? "" : "btn-primary"}`}
+            onClick={async () => {
+              if (isCameraOn) {
+                stopCamera();
+              } else {
+                await startCamera();
+              }
+            }}
+            title="Start or stop camera"
+          >
+            {isCameraOn ? "Stop Camera" : "Open Camera"}
+          </button>
 
           <button
             className={`btn btn-primary ${!imageDataUrl ? "disabled" : ""}`}
@@ -289,6 +426,19 @@ export default function App() {
             Save
           </button>
 
+          <button
+            className="btn"
+            onClick={() => {
+              if (isCameraOn) {
+                captureFromCamera();
+              }
+            }}
+            disabled={!isCameraOn}
+            title="Capture photo from camera"
+          >
+            Capture
+          </button>
+
           <div style={{ minWidth: 180 }}>
             <input
               className="input"
@@ -303,38 +453,88 @@ export default function App() {
 
       <main className="main-grid">
         <section className="preview card">
-          {!imageDataUrl ? (
+          {!imageDataUrl && !isCameraOn ? (
             <div className="placeholder">
               <div style={{ marginBottom: 10 }}>
                 <strong>No image selected</strong>
               </div>
-              <div className="muted small">Use \"Upload image\" to choose a receipt photo, then click Scan.</div>
+              <div className="muted small">
+                Use "Upload image" or "Open Camera" to take a receipt photo,
+                then click Scan.
+              </div>
             </div>
           ) : (
             <>
-              <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+              <div
+                style={{ display: "flex", gap: 12, alignItems: "flex-start" }}
+              >
                 <div style={{ flex: 1 }}>
-                  <img src={imageDataUrl} alt="Receipt preview" />
+                  {isCameraOn && !imageDataUrl ? (
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      style={{ width: "100%", borderRadius: 6 }}
+                    />
+                  ) : (
+                    <img src={imageDataUrl} alt="Receipt preview" />
+                  )}
                 </div>
 
                 <div style={{ width: 260 }}>
-                  <div className="details card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div
+                    className="details card"
+                    style={{ display: "flex", flexDirection: "column", gap: 8 }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
                       <div className="small muted">Preview</div>
                       <div className="small muted">{status}</div>
                     </div>
 
                     <label className="small muted">Merchant</label>
-                    <input className="input" value={merchant} onChange={(e) => setMerchant(e.target.value)} />
+                    <input
+                      className="input"
+                      value={merchant}
+                      onChange={(e) => setMerchant(e.target.value)}
+                    />
 
                     <label className="small muted">Total</label>
-                    <input className="input" value={total} onChange={(e) => setTotal(e.target.value)} />
+                    <input
+                      className="input"
+                      value={total}
+                      onChange={(e) => setTotal(e.target.value)}
+                    />
 
-                    <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
-                      <button className="btn" onClick={() => { setImageDataUrl(null); setOcrText(""); setMerchant(""); setTotal(""); }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: 8,
+                        justifyContent: "flex-end",
+                        marginTop: 6,
+                      }}
+                    >
+                      <button
+                        className="btn"
+                        onClick={() => {
+                          setImageDataUrl(null);
+                          setOcrText("");
+                          setMerchant("");
+                          setTotal("");
+                        }}
+                      >
                         Clear
                       </button>
-                      <button className="btn btn-primary" onClick={handleSave} disabled={ocrRunning}>
+                      <button
+                        className="btn btn-primary"
+                        onClick={handleSave}
+                        disabled={ocrRunning}
+                      >
                         Save
                       </button>
                     </div>
@@ -343,12 +543,19 @@ export default function App() {
               </div>
 
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
                   <div className="small muted">OCR result</div>
                   <div className="small muted">
                     {ocrRunning ? (
                       <>
-                        <Spinner dark size={14} /> {Math.round((ocrProgress || 0) * 100)}%
+                        <Spinner dark size={14} />{" "}
+                        {Math.round((ocrProgress || 0) * 100)}%
                       </>
                     ) : (
                       <span>{ocrText ? "Done" : "Not scanned"}</span>
@@ -357,7 +564,11 @@ export default function App() {
                 </div>
 
                 <div className="ocr-result" aria-live="polite">
-                  {ocrText || <span className="muted">OCR output will appear here after scanning.</span>}
+                  {ocrText || (
+                    <span className="muted">
+                      OCR output will appear here after scanning.
+                    </span>
+                  )}
                 </div>
               </div>
             </>
@@ -365,7 +576,14 @@ export default function App() {
         </section>
 
         <aside className="sidebar">
-          <div className="card list-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div
+            className="card list-header"
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
             <div>
               <div className="list-title">Saved Receipts</div>
               <div className="small muted">{receipts.length} total</div>
@@ -390,7 +608,9 @@ export default function App() {
                   (async () => {
                     try {
                       const exportData = { receipts };
-                      await navigator.clipboard.writeText(JSON.stringify(exportData, null, 2));
+                      await navigator.clipboard.writeText(
+                        JSON.stringify(exportData, null, 2)
+                      );
                       setStatus("Exported receipts JSON to clipboard");
                     } catch (err) {
                       console.error(err);
@@ -423,16 +643,27 @@ export default function App() {
                   }}
                 >
                   <div className="receipt-thumb" aria-hidden>
-                    {r.imageDataUrl ? <img src={r.imageDataUrl} alt="thumbnail" /> : <div className="muted small">Image</div>}
+                    {r.imageDataUrl ? (
+                      <img src={r.imageDataUrl} alt="thumbnail" />
+                    ) : (
+                      <div className="muted small">Image</div>
+                    )}
                   </div>
 
                   <div className="receipt-meta">
-                    <div className="name">{r.merchant || (r.ocrText ? r.ocrText.split("\n")[0] : "Untitled")}</div>
-                    <div className="date small muted">{formatDate(r.createdAt)}</div>
+                    <div className="name">
+                      {r.merchant ||
+                        (r.ocrText ? r.ocrText.split("\n")[0] : "Untitled")}
+                    </div>
+                    <div className="date small muted">
+                      {formatDate(r.createdAt)}
+                    </div>
                   </div>
 
                   <div className="receipt-actions">
-                    <div className="small muted" title="Total">{r.total != null ? `$${Number(r.total).toFixed(2)}` : ""}</div>
+                    <div className="small muted" title="Total">
+                      {r.total != null ? `$${Number(r.total).toFixed(2)}` : ""}
+                    </div>
                     <button
                       className="btn"
                       onClick={(ev) => {
@@ -458,34 +689,61 @@ export default function App() {
                 <div style={{ display: "flex", gap: 12 }}>
                   <div style={{ width: 110 }}>
                     {selectedReceipt.imageDataUrl ? (
-                      <img src={selectedReceipt.imageDataUrl} alt="selected receipt" style={{ width: "100%", borderRadius: 6 }} />
+                      <img
+                        src={selectedReceipt.imageDataUrl}
+                        alt="selected receipt"
+                        style={{ width: "100%", borderRadius: 6 }}
+                      />
                     ) : (
-                      <div className="muted small" style={{ padding: 12 }}>No image</div>
+                      <div className="muted small" style={{ padding: 12 }}>
+                        No image
+                      </div>
                     )}
                   </div>
 
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 700 }}>{selectedReceipt.merchant || "—"}</div>
-                    <div className="small muted">{formatDate(selectedReceipt.createdAt)}</div>
+                    <div style={{ fontWeight: 700 }}>
+                      {selectedReceipt.merchant || "—"}
+                    </div>
+                    <div className="small muted">
+                      {formatDate(selectedReceipt.createdAt)}
+                    </div>
 
                     <div style={{ marginTop: 8 }}>
                       <div className="small muted">Total</div>
-                      <div className="total">{selectedReceipt.total != null ? `$${Number(selectedReceipt.total).toFixed(2)}` : "—"}</div>
+                      <div className="total">
+                        {selectedReceipt.total != null
+                          ? `$${Number(selectedReceipt.total).toFixed(2)}`
+                          : "—"}
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 <div style={{ marginTop: 10 }}>
                   <div className="small muted">OCR text</div>
-                  <div className="ocr-result">{selectedReceipt.ocrText || <span className="muted">No OCR text</span>}</div>
+                  <div className="ocr-result">
+                    {selectedReceipt.ocrText || (
+                      <span className="muted">No OCR text</span>
+                    )}
+                  </div>
                 </div>
 
-                <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    justifyContent: "flex-end",
+                    marginTop: 8,
+                  }}
+                >
                   <button
                     className="btn"
                     onClick={() => {
                       // copy OCR text to clipboard
-                      navigator.clipboard.writeText(selectedReceipt.ocrText || "");
+                      navigator.clipboard.writeText(
+                        selectedReceipt.ocrText || ""
+                      );
                       setStatus("Copied OCR text to clipboard");
                     }}
                   >
@@ -498,7 +756,9 @@ export default function App() {
                       // open a new tab showing image only
                       if (selectedReceipt.imageDataUrl) {
                         const w = window.open();
-                        w.document.write(`<img src="${selectedReceipt.imageDataUrl}" style="max-width:100%"/>`);
+                        w.document.write(
+                          `<img src="${selectedReceipt.imageDataUrl}" style="max-width:100%"/>`
+                        );
                       }
                     }}
                   >
@@ -508,7 +768,8 @@ export default function App() {
                   <button
                     className="btn btn-danger"
                     onClick={() => {
-                      if (confirm("Delete selected receipt?")) handleDelete(selectedReceipt.id);
+                      if (confirm("Delete selected receipt?"))
+                        handleDelete(selectedReceipt.id);
                     }}
                   >
                     Delete
@@ -516,7 +777,9 @@ export default function App() {
                 </div>
               </>
             ) : (
-              <div className="muted small">Select a saved receipt to view details.</div>
+              <div className="muted small">
+                Select a saved receipt to view details.
+              </div>
             )}
           </div>
         </aside>
@@ -525,7 +788,8 @@ export default function App() {
       <footer style={{ marginTop: 18, textAlign: "center" }}>
         <div className="small muted">Status: {status || "idle"}</div>
         <div className="small muted" style={{ marginTop: 6 }}>
-          Spent — local receipt scanner • OCR runs in your browser using Tesseract.js • Data stored locally in IndexedDB
+          Spent — local receipt scanner • OCR runs in your browser using
+          Tesseract.js • Data stored locally in IndexedDB
         </div>
       </footer>
     </div>
