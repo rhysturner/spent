@@ -1,0 +1,111 @@
+# Node
+node_modules/
+# Optional npm cache folders
+.npm/
+.pnpm-store/
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Vite / build outputs
+/dist/
+/build/
+/out/
+/.vite/
+/.vitepress/dist/
+
+# Production
+/.parcel-cache/
+
+# Env files
+.env
+.env.*.local
+.env.local
+.local
+# Keep secrets out of repo (if you track env.* intentionally, remove above)
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor folders
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.code-workspace
+
+# IDE Local History
+.history/
+
+# MacOS Finder tags
+.AppleDouble
+.LSOverride
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Yarn v2/v3 PnP
+.pnp.*
+.yarn/*
+.yarnrc.yml
+
+# npm lockfiles are often committed; if you prefer not to, uncomment:
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml
+
+# Testing / coverage
+coverage/
+.nyc_output/
+jest-coverage/
+.vitest/
+
+# Build reports
+report/
+dist-ssr/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# OS/Editor swap files
+*~
+*.swp
+*.swo
+
+# Misc caches
+.cache/
+.cache-loader/
+.eslintcache
+/.turbo/
+
+# Docker
+docker-compose.override.yml
+docker-compose.*.yml
+
+# Credentials & service files (uncomment/adjust to your needs)
+# .netlify/
+# .vercel/
+# firebase-debug.log
+
+# Local database files
+*.sqlite
+*.db
+*.sqlite3
+
+# Ignore generated storybook static files
+storybook-static/
+
+# Ignore export/import artifacts
+*.zip
+*.tar.gz
+
+# End of file
